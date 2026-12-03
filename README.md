@@ -86,12 +86,13 @@ CloudFront (HTTPS)
 
 | File | What it shows |
 |---|---|
-| `backend/app/services/rag_service.py` | Voyage AI embeddings + pgvector similarity search + streaming Claude answer |
+| `backend/app/services/rag_service.py` | Voyage AI embeddings (with retry/backoff) + similarity-threshold pgvector search + streaming Claude answer |
 | `backend/app/services/claude_service.py` | Document classification and summarization with Claude |
 | `backend/app/services/s3_service.py` | Presigned POST URL for direct browser-to-S3 upload |
 | `backend/app/core/security.py` | Cognito JWT verification with JWKS caching |
 | `backend/app/api/v1/upload.py` | Upload endpoint — presigned URL + pipeline trigger |
 | `backend/lambdas/processor/handler.py` | Lambda: Textract → Claude → Voyage AI → pgvector → WebSocket |
+| `backend/scripts/eval_retrieval.py` | Retrieval-quality eval: golden dataset + recall scoring behind the similarity-threshold tuning |
 | `infrastructure/stacks/processing_stack.py` | CDK: Lambda Orchestrator + Processor + SNS/SQS wiring |
 | `infrastructure/stacks/database_stack.py` | CDK: Aurora Serverless v2 with pgvector extension |
 
