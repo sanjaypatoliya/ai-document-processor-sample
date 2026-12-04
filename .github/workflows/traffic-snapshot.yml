@@ -1,0 +1,83 @@
+name: Traffic snapshot
+
+# GitHub only keeps 14 days of traffic data. This saves it to the
+# `traffic-data` branch (traffic/*.csv) so history builds up over time.
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # every Monday 06:00 UTC
+  workflow_dispatch: # manual "Run workflow" button
+
+permissions:
+  contents: write
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.TRAFFIC_TOKEN }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Check out traffic-data branch (create if missing)
+        uses: actions/checkout@v4
+        with:
+          ref: traffic-data
+        continue-on-error: true
+        id: checkout_existing
+
+      - name: Create traffic-data branch
+        if: steps.checkout_existing.outcome == 'failure'
+        uses: actions/checkout@v4
+
+      - name: Init orphan branch
+        if: steps.checkout_existing.outcome == 'failure'
+        run: |
+          git checkout --orphan traffic-data
+          git rm -rf . >/dev/null 2>&1 || true
+
+      - name: Fetch and merge traffic data
+        run: |
+          set -euo pipefail
+          mkdir -p traffic
+
+          merge() {  # merge <file> <header> <jq-rows-expr> <api-json>
+            local file="$1" header="$2" expr="$3" json="$4"
+            [ -f "$file" ] || echo "$header" > "$file"
+            # new API rows come first so they win over older rows for the same date
+            {
+              echo "$json" | jq -r "$expr"
+              tail -n +2 "$file"
+            } | sort -t, -k1,1 -u -s > "$file.tmp"
+            { echo "$header"; cat "$file.tmp"; } > "$file"
+            rm "$file.tmp"
+          }
+
+          views=$(gh api "repos/$REPO/traffic/views")
+          clones=$(gh api "repos/$REPO/traffic/clones")
+
+          merge traffic/views.csv  "date,views,unique_visitors" \
+            '.views[]  | [.timestamp[0:10], .count, .uniques] | @csv' "$views"
+          merge traffic/clones.csv "date,clones,unique_cloners" \
+            '.clones[] | [.timestamp[0:10], .count, .uniques] | @csv' "$clones"
+
+          # Referrers and popular paths are 14-day rollups: append a dated snapshot
+          today=$(date -u +%F)
+          [ -f traffic/referrers.csv ] || echo "snapshot_date,referrer,views,unique_visitors" > traffic/referrers.csv
+          gh api "repos/$REPO/traffic/popular/referrers" \
+            | jq -r --arg d "$today" '.[] | [$d, .referrer, .count, .uniques] | @csv' >> traffic/referrers.csv
+
+          [ -f traffic/paths.csv ] || echo "snapshot_date,path,views,unique_visitors" > traffic/paths.csv
+          gh api "repos/$REPO/traffic/popular/paths" \
+            | jq -r --arg d "$today" '.[] | [$d, .path, .count, .uniques] | @csv' >> traffic/paths.csv
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add traffic
+          if git diff --cached --quiet; then
+            echo "No changes"
+          else
+            git commit -m "chore: traffic snapshot $(date -u +%F)"
+            git push origin traffic-data
+          fi
