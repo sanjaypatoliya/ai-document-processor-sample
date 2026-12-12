@@ -138,4 +138,4 @@ frontend, and deployment docs — it's available here:
 - Portfolio: [sanjaypatoliya.com](https://sanjaypatoliya.com)
 - LinkedIn: [linkedin.com/in/sanjaykumar-patoliya-b234a287](https://linkedin.com/in/sanjaykumar-patoliya-b234a287/)
 - GitHub: [github.com/sanjaypatoliya](https://github.com/sanjaypatoliya)
-- Email: sbpatoliya@gmail.com
+- Email: hello@sanjaypatoliya.com
