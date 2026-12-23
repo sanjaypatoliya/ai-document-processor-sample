@@ -17,6 +17,7 @@ Environment variables (set in CDK ProcessingStack):
 import json
 import logging
 import os
+import re
 
 import anthropic
 import boto3
@@ -29,8 +30,7 @@ logger.setLevel(logging.INFO)
 
 _engine = None
 
-_CHUNK_SIZE = 800      # characters per chunk
-_CHUNK_OVERLAP = 100   # overlap between adjacent chunks for context continuity
+_CHUNK_SIZE = 800      # characters per chunk (the last sentence of a chunk is repeated in the next)
 
 
 # ── Database ──────────────────────────────────────────────────────────────────
@@ -90,12 +90,59 @@ def _fetch_textract_result(job_id: str) -> dict:
 
 # ── Chunking + Embedding ──────────────────────────────────────────────────────
 
+# Recursive (hierarchical) chunking: split on the coarsest separator first (paragraphs), then
+# sentences, then words, then characters, and only re-split pieces still longer than
+# _CHUNK_SIZE. Small pieces are packed back up to ~_CHUNK_SIZE characters and the last piece
+# of a chunk is repeated at the start of the next one (overlap). A chunk boundary falls
+# between sentences whenever possible, so a short fact is not cut in half, and an oversized
+# sentence or an unpunctuated page is cut at word boundaries instead of becoming one giant
+# chunk.
+
+# Sentence end (. ! ?) followed by whitespace and a capital/digit/quote/bracket. Textract text
+# is joined with single newlines, so a lone "\n" is treated as a space, not a break.
+_PARAGRAPH_SPLIT = re.compile(r"\n{2,}")
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(\[`])|\n{2,}")
+_WORD_SPLIT = re.compile(r"\s+")
+_SPLIT_LEVELS = (_PARAGRAPH_SPLIT, _SENTENCE_SPLIT, _WORD_SPLIT)
+
+
+def _split_to_fit(piece: str, level: int = 0) -> list[str]:
+    piece = piece.strip()
+    if not piece:
+        return []
+    if len(piece) <= _CHUNK_SIZE:
+        return [piece]
+    if level >= len(_SPLIT_LEVELS):  # last resort: hard character cut
+        return [piece[i:i + _CHUNK_SIZE] for i in range(0, len(piece), _CHUNK_SIZE)]
+    parts = [p for p in _SPLIT_LEVELS[level].split(piece) if p and p.strip()]
+    if len(parts) <= 1:
+        return _split_to_fit(piece, level + 1)
+    out: list[str] = []
+    for part in parts:
+        out.extend(_split_to_fit(part, level + 1))
+    return out
+
+
 def _chunk_page(text: str, page_number: int, start_index: int) -> list[dict]:
-    """Split a page's text into overlapping chunks."""
-    chunks, start, idx = [], 0, start_index
-    while start < len(text):
-        end = min(start + _CHUNK_SIZE, len(text))
-        content = text[start:end].strip()
+    groups: list[list[str]] = []
+    current: list[str] = []
+    current_len = 0
+    for piece in _split_to_fit(text):
+        added = len(piece) + (1 if current else 0)
+        if current and current_len + added > _CHUNK_SIZE:
+            groups.append(current)
+            current = [current[-1]]  # one-piece overlap
+            current_len = len(current[0])
+            added = len(piece) + 1
+        current.append(piece)
+        current_len += added
+    if current:
+        groups.append(current)
+
+    chunks = []
+    idx = start_index
+    for group in groups:
+        content = " ".join(group).strip()
         if content:
             chunks.append({
                 "chunk_index": idx,
@@ -104,7 +151,6 @@ def _chunk_page(text: str, page_number: int, start_index: int) -> list[dict]:
                 "token_count": len(content.split()),
             })
             idx += 1
-        start = end - _CHUNK_OVERLAP if end < len(text) else end
     return chunks
 
 
