@@ -121,6 +121,16 @@ Full technical deep-dive — architecture decisions, code walkthrough, and 7 les
 
 ---
 
+## Version History
+
+The `main` branch splits text with a recursive chunker (paragraph, then sentence, then word, packed into chunks of up to 800 characters).
+
+The original version used fixed 800-character chunks with a 100-character overlap, and called Claude through the Anthropic API. It is kept as a tag, and the older blog posts describe it:
+
+👉 [v1-fixed-chunking-anthropic](https://github.com/sanjaypatoliya/ai-document-processor-sample/tree/v1-fixed-chunking-anthropic)
+
+---
+
 ## Author
 
 **Sanjay Patoliya** — AWS Certified engineer with 8 AWS certifications building production-ready AI systems on AWS.
