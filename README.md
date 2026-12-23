@@ -121,16 +121,6 @@ Full technical deep-dive — architecture decisions, code walkthrough, and 7 les
 
 ---
 
-## Full Template
-
-This repo contains sample code illustrating the key architectural patterns. If you
-want the complete, ready-to-deploy version — auth, all the CDK stacks, the full
-frontend, and deployment docs — it's available here:
-
-👉 [Get the AI Document Processor template](https://patoliya17.gumroad.com/l/ai-document-processor)
-
----
-
 ## Author
 
 **Sanjay Patoliya** — AWS Certified engineer with 8 AWS certifications building production-ready AI systems on AWS.
