@@ -1,5 +1,5 @@
 """
-RAG service — Voyage AI embeddings + pgvector similarity search + streaming Claude answer.
+RAG service — Voyage AI embeddings + pgvector similarity search + streaming Claude answer (Claude on Amazon Bedrock).
 
 Flow:
   1. Embed the user question via Voyage AI (voyage-3), with retry/backoff on rate limits
@@ -10,14 +10,16 @@ Flow:
 import asyncio
 import json
 import random
+import threading
 import time
 from typing import AsyncGenerator
 
-import anthropic
 import voyageai
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from voyageai.error import RateLimitError
+
+from app.services.bedrock_client import get_bedrock_client, get_model_id
 
 _TOP_K = 5
 
@@ -107,11 +109,56 @@ async def find_relevant_chunks(
     ]
 
 
+_STREAM_DONE = object()
+
+
+async def _stream_claude(system: str, user_message: str) -> AsyncGenerator[str, None]:
+    """
+    Yield text deltas from Bedrock's converse_stream.
+
+    boto3 is synchronous, so the stream is read in a worker thread and handed to the event loop
+    through a queue; the SSE generator stays non-blocking without an async-boto3 dependency.
+    """
+    client = get_bedrock_client()
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue = asyncio.Queue()
+    stop = threading.Event()  # set when the consumer goes away (client disconnected)
+
+    def read_stream() -> None:
+        try:
+            response = client.converse_stream(
+                modelId=get_model_id(),
+                system=[{"text": system}],
+                messages=[{"role": "user", "content": [{"text": user_message}]}],
+                inferenceConfig={"maxTokens": 1024},
+            )
+            for event in response["stream"]:
+                if stop.is_set():
+                    break
+                delta = event.get("contentBlockDelta")
+                if delta and "text" in delta["delta"]:
+                    loop.call_soon_threadsafe(queue.put_nowait, delta["delta"]["text"])
+        except Exception as exc:  # surfaced to the consumer below
+            loop.call_soon_threadsafe(queue.put_nowait, exc)
+        finally:
+            loop.call_soon_threadsafe(queue.put_nowait, _STREAM_DONE)
+
+    loop.run_in_executor(None, read_stream)
+    try:
+        while True:
+            item = await queue.get()
+            if item is _STREAM_DONE:
+                return
+            if isinstance(item, Exception):
+                raise item
+            yield item
+    finally:
+        stop.set()
+
+
 async def stream_rag_answer(
     question: str,
     chunks: list[dict],
-    anthropic_api_key: str,
-    model: str = "claude-sonnet-4-6",
 ) -> AsyncGenerator[str, None]:
     """
     Stream Claude's answer as SSE tokens, then emit a done event with source citations.
@@ -125,19 +172,9 @@ async def stream_rag_answer(
         for c in chunks
     )
 
-    client = anthropic.AsyncAnthropic(api_key=anthropic_api_key)
-
-    async with client.messages.stream(
-        model=model,
-        max_tokens=1024,
-        system=_SYSTEM_PROMPT,
-        messages=[{
-            "role": "user",
-            "content": f"Document excerpts:\n{context}\n\nQuestion: {question}",
-        }],
-    ) as stream:
-        async for text_chunk in stream.text_stream:
-            yield f"data: {json.dumps({'type': 'chunk', 'text': text_chunk})}\n\n"
+    user_message = f"Document excerpts:\n{context}\n\nQuestion: {question}"
+    async for text_chunk in _stream_claude(_SYSTEM_PROMPT, user_message):
+        yield f"data: {json.dumps({'type': 'chunk', 'text': text_chunk})}\n\n"
 
     sources = [
         {

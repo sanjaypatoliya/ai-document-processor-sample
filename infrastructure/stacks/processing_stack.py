@@ -14,6 +14,8 @@ from aws_cdk import aws_sns_subscriptions as sns_subs
 from aws_cdk import aws_ssm as ssm
 from constructs import Construct
 
+from stacks.bedrock_config import BEDROCK_FOUNDATION_MODEL_ID, BEDROCK_MODEL_ID
+
 
 class ProcessingStack(Stack):
     def __init__(self, scope: Construct, id: str, props, **kwargs) -> None:
@@ -55,9 +57,6 @@ class ProcessingStack(Stack):
         # ── Processor Lambda ──────────────────────────────────────────────────
         # Triggered by Textract SNS when job completes
         # Fetches Textract result → Claude classify → Voyage embed → pgvector store → WebSocket push
-        anthropic_key = ssm.StringParameter.from_secure_string_parameter_attributes(
-            self, "AnthropicKey", parameter_name="/docuai/anthropic-api-key"
-        )
         voyage_key = ssm.StringParameter.from_secure_string_parameter_attributes(
             self, "VoyageKey", parameter_name="/docuai/voyage-api-key"
         )
@@ -73,12 +72,11 @@ class ProcessingStack(Stack):
                 "AWS_REGION_NAME": self.region,
                 "S3_RAW_BUCKET": props.raw_bucket.bucket_name,
                 "S3_PROCESSED_BUCKET": props.processed_bucket.bucket_name,
-                "ANTHROPIC_MODEL": "claude-sonnet-4-6",
+                "BEDROCK_MODEL_ID": BEDROCK_MODEL_ID,
                 "WEBSOCKET_LAMBDA_NAME": props.ws_lambda.function_name,
                 "USE_TEXTRACT_STUB": "false",
             },
             secrets={
-                "ANTHROPIC_API_KEY": lambda_.Secret.from_ssm_parameter(anthropic_key),
                 "VOYAGE_API_KEY": lambda_.Secret.from_ssm_parameter(voyage_key),
             },
         )
@@ -95,4 +93,13 @@ class ProcessingStack(Stack):
         processor.add_to_role_policy(iam.PolicyStatement(
             actions=["textract:GetDocumentTextDetection"],
             resources=["*"],
+        ))
+        # Claude via Bedrock: the inference profile in this account plus the underlying
+        # foundation model in whichever region it routes to. No API key involved.
+        processor.add_to_role_policy(iam.PolicyStatement(
+            actions=["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+            resources=[
+                f"arn:aws:bedrock:{self.region}:{self.account}:inference-profile/{BEDROCK_MODEL_ID}",
+                f"arn:aws:bedrock:*::foundation-model/{BEDROCK_FOUNDATION_MODEL_ID}",
+            ],
         ))

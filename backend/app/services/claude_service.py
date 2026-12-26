@@ -1,5 +1,5 @@
 """
-Claude service — document classification and summarization.
+Claude service — document classification and summarization (Claude on Amazon Bedrock).
 
 Given extracted text from Textract, Claude returns:
   - doc_type: one of invoice, contract, receipt, report, form, letter, resume, other
@@ -8,7 +8,7 @@ Given extracted text from Textract, Claude returns:
 import json
 import re
 
-import anthropic
+from app.services.bedrock_client import get_bedrock_client, get_model_id
 
 KNOWN_DOC_TYPES = [
     "invoice", "contract", "receipt", "report",
@@ -30,11 +30,7 @@ Document text:
 """
 
 
-def classify_document(
-    raw_text: str,
-    anthropic_api_key: str,
-    model: str = "claude-sonnet-4-6",
-) -> dict:
+def classify_document(raw_text: str) -> dict:
     """
     Classify document type and generate a summary using Claude.
 
@@ -50,13 +46,13 @@ def classify_document(
         text=text_sample,
     )
 
-    client = anthropic.Anthropic(api_key=anthropic_api_key)
-    message = client.messages.create(
-        model=model,
-        max_tokens=512,
-        messages=[{"role": "user", "content": prompt}],
+    client = get_bedrock_client()
+    response = client.converse(
+        modelId=get_model_id(),
+        messages=[{"role": "user", "content": [{"text": prompt}]}],
+        inferenceConfig={"maxTokens": 512},
     )
-    raw_response = message.content[0].text.strip()
+    raw_response = response["output"]["message"]["content"][0]["text"].strip()
 
     return _parse_claude_response(raw_response)
 

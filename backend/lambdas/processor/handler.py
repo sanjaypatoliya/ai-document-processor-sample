@@ -11,7 +11,7 @@ Flow:
 
 Environment variables (set in CDK ProcessingStack):
   DATABASE_URL, AWS_REGION, S3_RAW_BUCKET, S3_PROCESSED_BUCKET,
-  ANTHROPIC_API_KEY, ANTHROPIC_MODEL, VOYAGE_API_KEY,
+  BEDROCK_MODEL_ID, VOYAGE_API_KEY,
   WEBSOCKET_LAMBDA_NAME, USE_TEXTRACT_STUB
 """
 import json
@@ -19,7 +19,6 @@ import logging
 import os
 import re
 
-import anthropic
 import boto3
 import voyageai
 from sqlalchemy import create_engine, text
@@ -257,7 +256,7 @@ def handler(event: dict, context: object) -> dict:
 
             # 2. Classify + summarize with Claude
             from claude_service import classify_document
-            claude_result = classify_document(result["raw_text"], os.environ["ANTHROPIC_API_KEY"])
+            claude_result = classify_document(result["raw_text"])
 
             # 3. Update document to COMPLETED
             _update_document(doc_id, {
